@@ -2,7 +2,7 @@
   "id": "com.pluglauncher.curl",
   "name": "Curl",
   "description": "send a request from a curl command line and read the answer field by field",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "PlugLauncher",
   "entry": "main.csx",
   "keywords": [
@@ -23,6 +23,10 @@
     {
       "example": "curl -X POST https://httpbin.org/post -d name=ada",
       "description": "a body makes it a POST"
+    },
+    {
+      "example": "curl --proxy http://127.0.0.1:8443 https://example.com",
+      "description": "send through an HTTP or HTTPS proxy (-x also works; --proxy \"\" disables proxies)"
     },
     {
       "example": "curl clear",

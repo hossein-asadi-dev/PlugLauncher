@@ -17,7 +17,7 @@
 // curl.exe is not called. The command line is parsed here and the request goes out through
 // HttpClient, which is what makes it possible to show the answer field by field instead of as a
 // wall of text -- and it keeps flags that write to disk out of the picture entirely. Supported:
-// -X -H -d --data --data-raw --data-binary --json -u -A -b -e -L -I -G --url, plus the usual
+// -x --proxy (HTTP/HTTPS, including host:port), -X -H -d --data --data-raw --data-binary --json -u -A -b -e -L -I -G --url, plus the usual
 // noise flags that get copied along (-s -i -v --compressed and friends). Anything else is
 // reported rather than dropped, because a flag that disappears in silence changes what you
 // think you sent.
@@ -55,8 +55,11 @@ const int PerMinute = 20;
 readonly HttpClient Direct = NewClient(false);
 readonly HttpClient Redirecting = NewClient(true);
 
-HttpClient NewClient(bool follow) => new HttpClient(new HttpClientHandler
+HttpClient NewClient(bool follow, string? proxy = null) => new HttpClient(new HttpClientHandler
 {
+    // null preserves the system proxy; an empty --proxy explicitly disables it.
+    UseProxy = proxy != "",
+    Proxy = string.IsNullOrEmpty(proxy) ? null : new WebProxy(proxy),
     AllowAutoRedirect = follow,
     MaxAutomaticRedirections = 10,
     UseCookies = false,
@@ -76,6 +79,7 @@ sealed class Req
     public string? Body;
     public string? ContentType;
     public bool Follow;
+    public string? Proxy;
     public string? Error;
     public List<string> Unknown = new();
 }
@@ -261,8 +265,28 @@ Req Parse(string command)
         var token = tokens[i];
         string Next() => i + 1 < tokens.Count ? tokens[++i] : "";
 
+        // Long options also accept --proxy=value, as curl does.
+        if (token.StartsWith("--proxy=", StringComparison.Ordinal))
+        {
+            req.Proxy = token[8..];
+            continue;
+        }
+        if (token.StartsWith("-x", StringComparison.Ordinal) && token.Length > 2)
+        {
+            req.Proxy = token[2..];
+            continue;
+        }
+
         switch (token)
         {
+            case "-x": case "--proxy":
+                if (i + 1 >= tokens.Count || tokens[i + 1].StartsWith('-'))
+                {
+                    req.Error = $"{token} needs a proxy address (or an empty quoted value to disable proxies)";
+                    return req;
+                }
+                req.Proxy = Next();
+                break;
             case "-X": case "--request": req.Method = Next().ToUpperInvariant(); break;
             case "-H": case "--header": AddHeader(req, Next()); break;
 
@@ -315,6 +339,21 @@ Req Parse(string command)
     {
         req.Error = $"\"{req.Url}\" is not an http or https URL";
         return req;
+    }
+
+    if (!string.IsNullOrEmpty(req.Proxy))
+    {
+        var address = req.Proxy.Contains("://") ? req.Proxy : "http://" + req.Proxy;
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var proxyUri)
+            || (proxyUri.Scheme != "http" && proxyUri.Scheme != "https")
+            || string.IsNullOrEmpty(proxyUri.Host) || proxyUri.AbsolutePath != "/"
+            || proxyUri.Query.Length > 0 || proxyUri.Fragment.Length > 0
+            || proxyUri.UserInfo.Length > 0)
+        {
+            req.Error = "proxy must be an HTTP or HTTPS address without credentials, path, query or fragment";
+            return req;
+        }
+        req.Proxy = proxyUri.ToString();
     }
 
     req.Url = uri.ToString();
@@ -373,7 +412,10 @@ async Task Execute(Run run)
                 message.Content?.Headers.TryAddWithoutValidation(header.Key, header.Value);
         }
 
-        var client = run.Request.Follow ? Redirecting : Direct;
+        // A request-specific handler prevents proxy settings leaking to other commands.
+        // Dispose it after the response, including when sending fails.
+        using var proxyClient = run.Request.Proxy is null ? null : NewClient(run.Request.Follow, run.Request.Proxy);
+        var client = proxyClient ?? (run.Request.Follow ? Redirecting : Direct);
         using var response = await client.SendAsync(message, HttpCompletionOption.ResponseContentRead);
         var bytes = await response.Content.ReadAsByteArrayAsync();
 
@@ -817,6 +859,9 @@ List<PluginResult> Preview(string keyword, string command)
         rows.Add(Note($"\"{unknown}\" is not understood here", "it will not be part of the request", warn--));
 
     var score = 300;
+    if (req.Proxy is not null)
+        rows.Add(Note(req.Proxy.Length == 0 ? "Proxy disabled" : $"Proxy: {req.Proxy}",
+                      "connection used when sending this request", score--));
     foreach (var (name, value) in req.Headers.Take(4))
         rows.Add(Copyable($"pre:{name}", Cut(value, 100), $"{name}  ·  will be sent", score--));
 
