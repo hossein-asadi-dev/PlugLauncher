@@ -103,9 +103,14 @@ things you did not ask for:
 
 | Keyword | Plugin | What it does |
 |---|---|---|
-| *(none)* | Programs | Start menu shortcuts — type a name, Enter opens it |
+| *(none)* | Programs | Installed and portable Windows apps — type a name, Enter opens it |
 | *(none)* | Calculator | Type any math expression, Enter copies the result |
 | `pw` | Password Generator | Length, character sets, PIN and hex modes |
+
+Programs picks up portable executables on Desktop, in Downloads, and in locations covered by
+Windows Search. To include another folder, add its absolute path to
+`%APPDATA%\PlugLauncher\data\com.pluglauncher.programs\portable-folders.txt`, one folder per line.
+The next search after the one-minute cache expires starts a background refresh.
 
 The rest are available from **Plugin Store** on the Plugins settings tab, one click each — the
 store greys out anything your version of the launcher cannot run, so what it offers always works:
