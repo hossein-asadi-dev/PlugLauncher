@@ -3,11 +3,12 @@
 //   curl                                 -> the requests you have sent, newest first
 //   curl https://api.github.com/users/x  -> what would be sent            (Enter sends it)
 //   curl -X POST https://x -d a=1        -> a body makes it a POST
+//   curl --repeat 5 https://x            -> send five copies in parallel after confirmation
 //   curl #a3f                            -> the status and the fields of the answer
 //   curl #a3f login                      -> only the fields whose path or value contains that
 //   curl #a3f headers                    -> the response headers
 //   curl #a3f body                       -> the raw body, in one row
-//   curl #a3f again                      -> send the same command again
+//   curl #a3f again                      -> offer to send the same command again
 //   curl clear                           -> forget everything cached
 //
 // The short id exists because a curl command line runs to the end of the box: there is no room
@@ -22,15 +23,14 @@
 // reported rather than dropped, because a flag that disappears in silence changes what you
 // think you sent.
 //
-// Nothing goes out while you type. Only "#id" sends, and that text arrives by pressing Enter.
-// Two ceilings on top of that: half a second between two starts, and twenty requests a minute.
+// The preview only shows what will be sent. Pressing Enter opens the query that sends it.
+// Two ceilings on top of that: half a second between groups, and twenty requests a minute.
 //
 // What is kept on disk: the command lines and how each one last went -- not the response
 // bodies, because a body is usually where the secrets are. Bodies stay in memory until the
 // launcher closes. Note that a token you put in a command line is part of that command line.
 // "curl clear" wipes both.
 
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -79,6 +79,7 @@ sealed class Req
     public string? Body;
     public string? ContentType;
     public bool Follow;
+    public int Repeat = 1;
     public string? Proxy;
     public string? Error;
     public List<string> Unknown = new();
@@ -89,11 +90,8 @@ sealed class Req
 sealed class Run
 {
     public string Id = "";
-    public string Command = "";
     public Req Request = new();
     public DateTime Started;
-    public DateTime Finished;
-    public Task Task = Task.CompletedTask;
     public volatile bool Done;
     public int Status;
     public string Reason = "";
@@ -107,6 +105,16 @@ sealed class Run
     public string? Error;
 }
 
+sealed class Batch
+{
+    public string Id = "";
+    public string Command = "";
+    public int Attempt;
+    public DateTime Started;
+    public Run[] Responses = [];
+    public Task Task = Task.CompletedTask;
+}
+
 // ===== what is remembered =====
 
 sealed class Entry
@@ -115,6 +123,7 @@ sealed class Entry
     public string Command = "";
     public string Method = "";
     public string Url = "";
+    public int Repeat = 1;
     public int Status;
     public double Ms;
     public long Bytes;
@@ -122,7 +131,7 @@ sealed class Entry
     public string Error = "";
 }
 
-readonly ConcurrentDictionary<string, Run> Runs = new(StringComparer.Ordinal);
+readonly Dictionary<string, Batch> Batches = new(StringComparer.Ordinal);
 readonly Dictionary<string, string> KnownCommands = new(StringComparer.Ordinal);
 readonly List<Entry> Entries = new();
 readonly object Gate = new();
@@ -264,6 +273,18 @@ Req Parse(string command)
     {
         var token = tokens[i];
         string Next() => i + 1 < tokens.Count ? tokens[++i] : "";
+
+        if (token == "--repeat" || token.StartsWith("--repeat=", StringComparison.Ordinal))
+        {
+            var value = token == "--repeat" ? Next() : token[9..];
+            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out req.Repeat)
+                || req.Repeat < 1 || req.Repeat > PerMinute)
+            {
+                req.Error = $"--repeat needs a whole number from 1 to {PerMinute}";
+                return req;
+            }
+            continue;
+        }
 
         // Long options also accept --proxy=value, as curl does.
         if (token.StartsWith("--proxy=", StringComparison.Ordinal))
@@ -444,46 +465,52 @@ async Task Execute(Run run)
     finally
     {
         run.Ms = watch.Elapsed.TotalMilliseconds;
-        run.Finished = DateTime.UtcNow;
         run.Done = true;
-        Remember(run);
     }
 }
 
 /// <summary>
-/// The two ceilings. Typing cannot get here -- only "#id" sends, and that text arrives by
-/// pressing Enter -- but an id typed by hand is still one query per keystroke, and a request
-/// that leaves the machine is not something to be casual about. An empty string means "wait a
-/// moment"; a sentence means "no".
+/// The caller holds Gate across checking and reserving the whole group.
+/// An empty string means the previous group just started; a sentence means no capacity.
 /// </summary>
-string? TooSoon()
+string? TooSoon(int count, DateTime now)
 {
-    lock (Gate)
-    {
-        var now = DateTime.UtcNow;
-        while (Starts.Count > 0 && (now - Starts.Peek()).TotalMinutes >= 1) Starts.Dequeue();
+    while (Starts.Count > 0 && (now - Starts.Peek()).TotalMinutes >= 1) Starts.Dequeue();
 
-        if (Starts.Count >= PerMinute) return $"{PerMinute} requests went out in the last minute";
-        if ((now - LastStart).TotalMilliseconds < MinGapMs) return "";
+    var available = PerMinute - Starts.Count;
+    if (count > available) return $"Requested {count} · {available} available under the {PerMinute}-per-minute limit";
+    if ((now - LastStart).TotalMilliseconds < MinGapMs) return "";
 
-        return null;
-    }
+    return null;
 }
 
-Run Start(string id, string command)
+Batch Start(string id, string command, Req request, int attempt, DateTime now)
 {
-    var run = new Run { Id = id, Command = command, Request = Parse(command), Started = DateTime.UtcNow };
-
-    lock (Gate)
+    var batch = new Batch
     {
-        LastStart = run.Started;
-        Starts.Enqueue(run.Started);
-    }
+        Id = id,
+        Command = command,
+        Attempt = attempt,
+        Started = now,
+        Responses = Enumerable.Range(1, request.Repeat).Select(number => new Run
+        {
+            Id = request.Repeat == 1 ? id : $"{id}/{number}",
+            Request = request,
+            Started = now
+        }).ToArray()
+    };
 
-    Runs[id] = run;
-    run.Task = Task.Run(() => Execute(run));
+    LastStart = now;
+    for (var i = 0; i < request.Repeat; i++) Starts.Enqueue(now);
 
-    return run;
+    Batches[id] = batch;
+    batch.Task = Task.Run(async () =>
+    {
+        await Task.WhenAll(batch.Responses.Select(Execute));
+        Remember(batch);
+    });
+
+    return batch;
 }
 
 // ===== what is remembered =====
@@ -506,6 +533,7 @@ void Load()
                 continue;
 
             var command = parts[6];
+            var request = Parse(command);
             var entry = new Entry
             {
                 Id = ShortId(command),
@@ -516,7 +544,8 @@ void Load()
                 Bytes = long.TryParse(parts[3], out var bytes) ? bytes : 0,
                 Method = parts[4],
                 Error = parts[5],
-                Url = Parse(command).Url
+                Url = request.Url,
+                Repeat = Math.Max(1, request.Repeat)
             };
 
             Entries.Add(entry);
@@ -552,26 +581,31 @@ void Save()
     }
 }
 
-void Remember(Run run)
+void Remember(Batch batch)
 {
     lock (Gate)
     {
-        Entries.RemoveAll(e => e.Id == run.Id);
+        if (!Batches.TryGetValue(batch.Id, out var current) || current != batch) return;
+
+        var first = batch.Responses[0];
+        var count = batch.Responses.Length;
+        var failed = batch.Responses.Count(run => run.Error is not null);
+        Entries.RemoveAll(e => e.Id == batch.Id);
         Entries.Insert(0, new Entry
         {
-            Id = run.Id,
-            Command = run.Command,
-            Method = run.Request.Method,
-            Url = run.Request.Url,
-            Status = run.Status,
-            Ms = run.Ms,
-            Bytes = run.Bytes,
-            When = run.Finished,
-            Error = run.Error ?? ""
+            Id = batch.Id,
+            Command = batch.Command,
+            Method = first.Request.Method,
+            Url = first.Request.Url,
+            Repeat = count,
+            Status = count == 1 ? first.Status : 0,
+            Ms = batch.Responses.Max(run => run.Ms),
+            Bytes = batch.Responses.Sum(run => run.Bytes),
+            When = DateTime.UtcNow,
+            Error = count == 1 ? first.Error ?? "" : failed == 0 ? "" : $"{failed} could not be sent"
         });
 
         if (Entries.Count > HistoryLimit) Entries.RemoveRange(HistoryLimit, Entries.Count - HistoryLimit);
-        KnownCommands[run.Id] = run.Command;
         Save();
     }
 }
@@ -632,6 +666,53 @@ List<KeyValuePair<string, string>>? Fields(Run run)
 // ===== views =====
 
 readonly string[] Verbs = ["headers", "body", "again"];
+const int ResponsesPerPage = 5;
+
+string Outcome(Run run) => run.Error is not null ? "Could not send it" : $"{run.Status} {run.Reason}";
+
+PluginResult Again(string keyword, string id, int attempt, string subtitle, int score)
+    => Go("again:" + id, $"Run {keyword} {id} again", subtitle, $"{keyword} {id} send {attempt}", score);
+
+List<PluginResult> BatchResults(Batch batch, string keyword, int page)
+{
+    var count = batch.Responses.Length;
+    var finished = batch.Task.IsCompleted;
+    var completed = batch.Responses.Count(run => run.Done);
+    var lastPage = (count - 1) / ResponsesPerPage + 1;
+    page = Math.Clamp(page, 1, lastPage);
+    var rows = new List<PluginResult>
+    {
+        new()
+        {
+            Id = "batch:" + batch.Id,
+            Title = $"{completed} of {count} requests completed",
+            Subtitle = $"{batch.Responses[0].Request.Method} {Cut(batch.Responses[0].Request.Url, 60)}  ·  page {page}/{lastPage}",
+            Fraction = (double)completed / count,
+            RefreshAfterMs = finished ? null : 300,
+            Score = 600
+        }
+    };
+
+    var start = (page - 1) * ResponsesPerPage;
+    for (var index = start; index < Math.Min(start + ResponsesPerPage, count); index++)
+    {
+        var run = batch.Responses[index];
+        var title = $"#{index + 1}  ·  ";
+        rows.Add(run.Done
+            ? Go("response:" + run.Id, $"{title}{Outcome(run)}  ·  {Took(run.Ms)}",
+                 run.Error ?? $"{Human(run.Bytes)}  ·  Enter opens the response", $"{keyword} {run.Id}", 500 - index)
+            : Note(title + "Waiting for a response", Took((DateTime.UtcNow - run.Started).TotalMilliseconds), 500 - index));
+    }
+
+    if (page > 1)
+        rows.Add(Go("previous:" + batch.Id, "Previous responses", "", $"{keyword} {batch.Id} page {page - 1}", 450));
+    if (page < lastPage)
+        rows.Add(Go("next:" + batch.Id, "Next responses", "", $"{keyword} {batch.Id} page {page + 1}", 449));
+    if (finished && page == 1)
+        rows.Add(Again(keyword, batch.Id, batch.Attempt + 1, $"Send all {count} requests in parallel", 448));
+
+    return rows;
+}
 
 PluginResult Progress(Run run)
     => new PluginResult
@@ -647,8 +728,7 @@ PluginResult Status(Run run)
 {
     // How long it took goes in the title, next to the status. It is the thing you were waiting
     // for, and a subtitle is trimmed from the right — where it used to sit, behind the URL.
-    var outcome = run.Error is not null ? "Could not send it" : $"{run.Status} {run.Reason}";
-    var head = $"{outcome}  ·  {Took(run.Ms)}";
+    var head = $"{Outcome(run)}  ·  {Took(run.Ms)}";
 
     var detail = run.Error is not null
         ? run.Error
@@ -658,7 +738,7 @@ PluginResult Status(Run run)
     {
         Id = "status:" + run.Id,
         Title = head,
-        Subtitle = $"{run.Request.Method} {Cut(run.Request.Url, 55)}  ·  {detail}  ·  headers, body, again",
+        Subtitle = $"{run.Request.Method} {Cut(run.Request.Url, 55)}  ·  {detail}",
         Score = 500,
         Action = () => Clipboard.Copy(run.Request.Url)
     };
@@ -690,7 +770,7 @@ string VerbHelp(string verb, Run run) => verb switch
     _ => "send the same command again"
 };
 
-List<PluginResult> Result(Run run, string keyword, string filter)
+List<PluginResult> Result(Run run, string keyword, string filter, int? nextAttempt)
 {
     var rows = new List<PluginResult> { Status(run) };
     if (run.Error is not null) return rows;
@@ -701,8 +781,13 @@ List<PluginResult> Result(Run run, string keyword, string filter)
     foreach (var verb in Verbs)
     {
         if (filter.Length == 0 || !verb.StartsWith(filter, StringComparison.OrdinalIgnoreCase)) continue;
-        rows.Add(Go($"verb:{run.Id}:{verb}", $"{keyword} {run.Id} {verb}", VerbHelp(verb, run),
-                    $"{keyword} {run.Id} {verb}", verbScore--));
+        if (verb == "again")
+        {
+            if (nextAttempt is int attempt) rows.Add(Again(keyword, run.Id, attempt, VerbHelp(verb, run), verbScore--));
+        }
+        else
+            rows.Add(Go($"verb:{run.Id}:{verb}", $"{keyword} {run.Id} {verb}", VerbHelp(verb, run),
+                        $"{keyword} {run.Id} {verb}", verbScore--));
     }
 
     var fields = Fields(run);
@@ -834,8 +919,6 @@ List<PluginResult> Body(Run run)
 List<PluginResult> Preview(string keyword, string command)
 {
     var id = ShortId(command);
-    lock (Gate) KnownCommands[id] = command;
-
     var req = Parse(command);
     var rows = new List<PluginResult>();
 
@@ -847,10 +930,24 @@ List<PluginResult> Preview(string keyword, string command)
         return rows;
     }
 
-    var body = req.Body is null ? "no body" : $"body of {Human(Encoding.UTF8.GetByteCount(req.Body))}";
+    var target = $"{keyword} {id}";
+    lock (Gate)
+    {
+        KnownCommands[id] = command;
+        if (req.Repeat > 1)
+        {
+            var attempt = Batches.TryGetValue(id, out var batch)
+                ? batch.Attempt + (batch.Task.IsCompleted ? 1 : 0)
+                : 1;
+            target += $" send {attempt}";
+        }
+    }
 
-    rows.Add(Go("send:" + id, $"Send {req.Method} {Cut(req.Url, 60)}",
-                $"{req.Headers.Count} header(s)  ·  {body}  ·  Enter sends it", $"{keyword} {id}", 500));
+    var body = req.Body is null ? "no body" : $"body of {Human(Encoding.UTF8.GetByteCount(req.Body))}";
+    var prompt = req.Repeat == 1 ? "Enter sends it" : $"Enter sends {req.Repeat} requests in parallel";
+    var title = req.Repeat == 1 ? $"Send {req.Method} {Cut(req.Url, 60)}"
+        : $"Send {req.Repeat} × {req.Method} {Cut(req.Url, 55)}";
+    rows.Add(Go("send:" + id, title, $"{prompt}  ·  {req.Headers.Count} header(s)  ·  {body}", target, 500));
 
     // An unknown flag is the one thing worth interrupting for: the request would go out meaning
     // something other than what was pasted.
@@ -888,9 +985,11 @@ List<PluginResult> History(string keyword)
         var score = 400;
         foreach (var entry in Entries.Take(12))
         {
-            var outcome = entry.Error.Length > 0
-                ? entry.Error
+            var outcome = entry.Repeat > 1
+                ? $"{entry.Repeat} parallel requests  ·  {Took(entry.Ms)}"
+                : entry.Error.Length > 0 ? entry.Error
                 : $"{entry.Status}  ·  {Human(entry.Bytes)}  ·  {Took(entry.Ms)}";
+            if (entry.Repeat > 1 && entry.Error.Length > 0) outcome += $"  ·  {entry.Error}";
 
             rows.Add(Go("past:" + entry.Id, $"{entry.Method} {Cut(entry.Url, 60)}",
                         $"{entry.Id}  ·  {outcome}  ·  {Ago(entry.When)}", $"{keyword} {entry.Id}", score--));
@@ -905,7 +1004,7 @@ List<PluginResult> History(string keyword)
 List<PluginResult> Clear()
 {
     int count;
-    lock (Gate) count = Entries.Count;
+    lock (Gate) count = Entries.Select(entry => entry.Id).Union(Batches.Keys).Count();
 
     if (count == 0) return [Note("There is nothing cached", "no request has been sent yet")];
 
@@ -923,7 +1022,7 @@ List<PluginResult> Clear()
                 {
                     Entries.Clear();
                     KnownCommands.Clear();
-                    Runs.Clear();
+                    Batches.Clear();
 
                     try { if (File.Exists(HistoryFile)) File.Delete(HistoryFile); }
                     catch (Exception ex) { Log?.Warn("could not delete the history: " + ex.Message); }
@@ -958,50 +1057,96 @@ return Plugin.Create(async (query, cancellationToken) =>
     var id = (space < 0 ? text : text[..space]).ToLowerInvariant();
     var tail = space < 0 ? "" : text[(space + 1)..].Trim();
 
-    string? command;
-    lock (Gate) KnownCommands.TryGetValue(id, out command);
-
-    if (command is null)
+    var slash = id.IndexOf('/');
+    var response = 0;
+    if (slash >= 0)
     {
-        List<PluginResult> lost = [Note($"\"{id}\" is not a request I know", "it may have been cleared"), .. History(keyword)];
-        return lost;
+        if (!int.TryParse(id[(slash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out response)
+            || response < 1)
+            return [Note("Use a response number after '/'")];
+        id = id[..slash];
     }
 
-    var again = tail.Equals("again", StringComparison.OrdinalIgnoreCase);
-
-    if (!Runs.TryGetValue(id, out var run) || (again && run.Done))
+    // The attempt number makes a confirmed replay idempotent across polling and refreshes.
+    var requestedAttempt = 0;
+    var confirmed = response == 0 && tail.StartsWith("send ", StringComparison.OrdinalIgnoreCase)
+        && int.TryParse(tail[5..], NumberStyles.None, CultureInfo.InvariantCulture, out requestedAttempt);
+    Batch? batch;
+    lock (Gate)
     {
-        var wait = TooSoon();
-        if (wait is not null)
+        if (!KnownCommands.TryGetValue(id, out var command))
+            return [Note($"\"{id}\" is not a request I know", "it may have been cleared"), .. History(keyword)];
+
+        Batches.TryGetValue(id, out batch);
+        var nextAttempt = (batch?.Attempt ?? 0) + 1;
+        if (response == 0 && tail.Equals("again", StringComparison.OrdinalIgnoreCase)
+            && (batch is null || batch.Task.IsCompleted))
+            return [Again(keyword, id, nextAttempt, "Enter to send the same command again", 500)];
+
+        if (response == 0 && (batch is null || (confirmed && requestedAttempt == nextAttempt)))
         {
-            List<PluginResult> holding = wait.Length == 0
-                ? [new PluginResult
-                   {
-                       Id = "settle:" + id,
-                       Title = "Ready to send",
-                       Subtitle = Cut(command, 90),
-                       RefreshAfterMs = MinGapMs,
-                       Score = 500
-                   }]
-                : [Note("Not sending that yet", wait)];
+            if (batch is not null && !batch.Task.IsCompleted)
+                return [Note("This command is already running")];
 
-            return holding;
+            var request = Parse(command);
+            if (request.Error is not null) return [Note("Cannot read that command", request.Error)];
+            if (!confirmed && request.Repeat > 1)
+                return [Again(keyword, id, nextAttempt, $"Send all {request.Repeat} requests in parallel", 500)];
+            if (confirmed && requestedAttempt != nextAttempt)
+                return [Note("That attempt is unavailable", "Use the command preview to send it again")];
+
+            var now = DateTime.UtcNow;
+            var wait = TooSoon(request.Repeat, now);
+            if (wait is not null)
+            {
+                if (wait.Length > 0) return [Note("Not sending that yet", wait)];
+                if (request.Repeat > 1)
+                    return [Note("The last group just started", "Run the command again in a moment")];
+
+                return [new PluginResult
+                {
+                    Id = "settle:" + id,
+                    Title = "Ready to send",
+                    Subtitle = Cut(command, 90),
+                    RefreshAfterMs = MinGapMs,
+                    Score = 500
+                }];
+            }
+
+            batch = Start(id, command, request, nextAttempt, now);
         }
-
-        run = Start(id, command);
-        if (again) tail = "";
     }
+
+    if (confirmed) tail = "";
+    if (batch is null) return [Note("The response is no longer in memory")];
+    if (response == 0 && batch.Responses.Length > 1)
+    {
+        var page = 1;
+        if (tail.StartsWith("page ", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(tail[5..], NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            page = number;
+        return BatchResults(batch, keyword, page);
+    }
+    if (response > batch.Responses.Length || (response != 0 && batch.Responses.Length == 1))
+        return [Note($"There is no response #{response}")];
+
+    var run = batch.Responses[Math.Max(0, response - 1)];
 
     // The launcher gives a query three seconds; anything slower carries on in the background
     // and the row refreshes itself until the answer lands.
-    if (!run.Done) await Task.WhenAny(run.Task, Task.Delay(2000, cancellationToken));
+    if (!run.Done) await Task.WhenAny(batch.Task, Task.Delay(2000, cancellationToken));
     if (!run.Done) return [Progress(run)];
+    var rows = tail.Equals("headers", StringComparison.OrdinalIgnoreCase) ? Headers(run, "")
+        : tail.StartsWith("headers ", StringComparison.OrdinalIgnoreCase) ? Headers(run, tail[8..].Trim())
+        : tail.Equals("body", StringComparison.OrdinalIgnoreCase) ? Body(run)
+        : Result(run, keyword, tail, response == 0 ? batch.Attempt + 1 : null);
 
-    if (tail.Equals("headers", StringComparison.OrdinalIgnoreCase)) return Headers(run, "");
-    if (tail.StartsWith("headers ", StringComparison.OrdinalIgnoreCase)) return Headers(run, tail[8..].Trim());
-    if (tail.Equals("body", StringComparison.OrdinalIgnoreCase)) return Body(run);
-
-    return Result(run, keyword, tail);
+    if (response > 0)
+    {
+        var page = (response - 1) / ResponsesPerPage + 1;
+        rows.Add(Go("batch-back:" + id, "Back to parallel responses", "", $"{keyword} {id} page {page}", 490));
+    }
+    return rows;
 },
 (context, cancellationToken) =>
 {
