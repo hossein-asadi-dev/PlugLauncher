@@ -80,6 +80,7 @@ sealed class Req
     public string? ContentType;
     public bool Follow;
     public int Repeat = 1;
+    public string? RepeatSuggestion;
     public string? Proxy;
     public string? Error;
     public List<string> Unknown = new();
@@ -264,7 +265,7 @@ void AddHeader(Req req, string raw)
     req.Headers.Add(new KeyValuePair<string, string>(raw[..cut].Trim(), raw[(cut + 1)..].Trim()));
 }
 
-Req Parse(string command)
+Req Parse(string command, bool suggest = false)
 {
     var req = new Req();
     var tokens = Tokenize(command);
@@ -273,6 +274,15 @@ Req Parse(string command)
     {
         var token = tokens[i];
         string Next() => i + 1 < tokens.Count ? tokens[++i] : "";
+
+        if (suggest && i == tokens.Count - 1 && token.StartsWith("--", StringComparison.Ordinal)
+            && (command == token || command.EndsWith(" " + token, StringComparison.Ordinal))
+            && ("--repeat".StartsWith(token, StringComparison.Ordinal) || token == "--repeat="))
+        {
+            var option = token == "--repeat=" ? "--repeat=5" : "--repeat 5";
+            req.RepeatSuggestion = command[..^token.Length] + option;
+            return req;
+        }
 
         if (token == "--repeat" || token.StartsWith("--repeat=", StringComparison.Ordinal))
         {
@@ -919,8 +929,21 @@ List<PluginResult> Body(Run run)
 List<PluginResult> Preview(string keyword, string command)
 {
     var id = ShortId(command);
-    var req = Parse(command);
+    var req = Parse(command, suggest: true);
     var rows = new List<PluginResult>();
+
+    if (req.RepeatSuggestion is { } suggestion)
+    {
+        var completion = $"{keyword} {suggestion}";
+        rows.Add(Go("complete:repeat", "--repeat 5", $"Send requests in parallel · choose a count from 1 to {PerMinute}",
+                    completion, 550));
+        if (req.Url.Length == 0)
+        {
+            var example = $"{completion} https://example.com";
+            rows.Add(Go("example:repeat", example, "Example with five parallel requests", example, 500));
+        }
+        return rows;
+    }
 
     if (req.Error is not null)
     {
