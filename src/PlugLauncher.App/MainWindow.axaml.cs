@@ -26,6 +26,7 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? _queryCts;
     private bool _hotkeyTried;
+    private bool _adminModifier;
     private bool _positionAfterLayout;
     private ResultListPlacement? _appliedResultListPlacement;
     private int? _appliedLauncherScalePercent;
@@ -83,6 +84,8 @@ public partial class MainWindow : Window
 
         // Tunnel، وگرنه Tab را سیستمِ جابه‌جایی فوکوس قبل از ما برمی‌دارد
         SearchBox.AddHandler(KeyDownEvent, OnSearchKeyDown, RoutingStrategies.Tunnel);
+        SearchBox.AddHandler(KeyUpEvent, (_, e) => SetAdminModifier(e.KeyModifiers), RoutingStrategies.Tunnel);
+        SearchBox.LostFocus += (_, _) => SetAdminModifier(KeyModifiers.None);
 
         // یک کلیک داخل متنِ نما، فوکوس را از باکس جستجو می‌گیرد و بعدش Esc و تایپ به همان باکس
         // نمی‌رسد. هر کلیدی که اینجا فرود بیاید، فوکوس را پس می‌گیرد؛ خود کلید خورده می‌شود ولی
@@ -206,6 +209,7 @@ public partial class MainWindow : Window
 
     public void HideLauncher()
     {
+        SetAdminModifier(KeyModifiers.None);
         CloseDetail();
         _debounce.Stop();
         _refresh.Stop();
@@ -361,6 +365,7 @@ public partial class MainWindow : Window
         var typed = SearchBox.Text ?? string.Empty;
 
         SettingsButton.IsVisible = typed.Length == 0;
+        UpdateAdminHint();
 
         _debounce.Stop();
 
@@ -455,6 +460,7 @@ public partial class MainWindow : Window
 
     private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        UpdateAdminHint();
         if (ResultsList.SelectedItem is not null) ResultsList.ScrollIntoView(ResultsList.SelectedItem);
         UpdateHint();
     }
@@ -526,8 +532,21 @@ public partial class MainWindow : Window
 
     // ===== کیبورد =====
 
+    private void UpdateAdminHint()
+    {
+        AdminHint.IsVisible = _adminModifier && !SettingsButton.IsVisible && !DetailPanel.IsVisible &&
+            ResultsList.SelectedItem is LauncherRow { Item.Result.AdminAction: not null };
+    }
+
+    private void SetAdminModifier(KeyModifiers modifiers)
+    {
+        _adminModifier = modifiers == KeyModifiers.Control;
+        UpdateAdminHint();
+    }
+
     private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
+        SetAdminModifier(e.KeyModifiers);
         switch (e.Key)
         {
             case Key.Escape:
@@ -553,7 +572,7 @@ public partial class MainWindow : Window
 
             case Key.Enter:
                 e.Handled = true;
-                await ActivateSelectedAsync(runAsAdmin: e.KeyModifiers == KeyModifiers.Control);
+                await ActivateSelectedAsync(runAsAdmin: _adminModifier);
                 break;
         }
     }

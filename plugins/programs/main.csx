@@ -322,7 +322,8 @@ return Plugin.Create(async (query, cancellationToken) =>
             IconPath = result.Entry.Path,
             Score = result.Score,
             Action = () => Launch(result.Entry.Path, false),
-            AdminAction = () => Launch(result.Entry.Path, true)
+            AdminAction = result.Entry.Path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                ? null : () => Launch(result.Entry.Path, true)
         })
         .ToList();
 }, (pluginContext, cancellationToken) =>

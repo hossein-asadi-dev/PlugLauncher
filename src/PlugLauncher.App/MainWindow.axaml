@@ -50,6 +50,22 @@
                              AcceptsReturn="False"
                              TextChanged="OnSearchTextChanged" />
 
+                    <Border x:Name="AdminHint" Grid.Column="1" IsVisible="False"
+                            VerticalAlignment="Center" IsHitTestVisible="False"
+                            Margin="12,0,0,0" Padding="10,6" CornerRadius="7"
+                            Background="{StaticResource CardBrush}"
+                            BorderBrush="{StaticResource AccentBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <PathIcon Width="15" Height="17" VerticalAlignment="Center"
+                                      Foreground="{StaticResource AccentBrush}"
+                                      Data="M 8,0 L 16,3 V 8 C 16,13 12,17 8,19 C 4,17 0,13 0,8 V 3 Z M 8,2 V 9 H 2 C 2,12 5,15 8,17 V 9 H 14 V 4 Z" />
+                            <TextBlock Text="Run as administrator" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="↵" FontSize="16" Foreground="{StaticResource SubtleTextBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
                     <Button x:Name="SettingsButton"
                             Grid.Column="1"
                             Classes="ghost"
