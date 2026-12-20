@@ -2,7 +2,7 @@
   "id": "com.pluglauncher.programs",
   "name": "Programs",
   "description": "Search installed and portable Windows applications",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "author": "PlugLauncher",
   "entry": "main.csx",
   "keywords": [],

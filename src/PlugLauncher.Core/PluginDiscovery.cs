@@ -17,7 +17,7 @@ public sealed class PluginDiscovery(FileLogger? logger = null)
 
     /// <summary>
     /// همه‌ی پلاگین‌های معتبر را برمی‌گرداند. اگر یک پلاگین در چند ریشه باشد،
-    /// اولین ریشه (پوشه‌ی کاربر) برنده است.
+    /// پوشه‌ی کاربر اولویت دارد مگر اینکه نسخه‌ی همراه Programs جدیدتر باشد.
     /// </summary>
     public IReadOnlyList<PluginDescriptor> Discover()
     {
@@ -32,8 +32,21 @@ public sealed class PluginDiscovery(FileLogger? logger = null)
                 var descriptor = TryRead(directory);
                 if (descriptor is null) continue;
 
-                if (!byId.TryAdd(descriptor.Id, descriptor))
-                    _log.Warn($"duplicate plugin ignored: {descriptor.Id} in {directory}");
+                if (byId.TryAdd(descriptor.Id, descriptor)) continue;
+
+                // Older store copies of Programs lack the launcher's Ctrl+Enter action.
+                var existing = byId[descriptor.Id];
+                if (root == PluginPaths.BundledPlugins &&
+                    descriptor.Id.Equals("com.pluglauncher.programs", StringComparison.OrdinalIgnoreCase) &&
+                    Version.TryParse(existing.Manifest.Version, out var installed) &&
+                    Version.TryParse(descriptor.Manifest.Version, out var bundled) && bundled > installed)
+                {
+                    byId[descriptor.Id] = descriptor;
+                    _log.Info($"Using bundled {descriptor.Id} {bundled} over installed {installed}");
+                    continue;
+                }
+
+                _log.Warn($"duplicate plugin ignored: {descriptor.Id} in {directory}");
             }
         }
 
