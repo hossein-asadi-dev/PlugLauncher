@@ -103,7 +103,7 @@ things you did not ask for:
 
 | Keyword | Plugin | What it does |
 |---|---|---|
-| *(none)* | Programs | Installed and portable Windows apps — type a name, Enter opens it |
+| *(none)* | Programs | Enter opens an app. Ctrl+Enter requests administrator access for Windows executables and shortcuts. |
 | *(none)* | Calculator | Type any math expression, Enter copies the result |
 | `pw` | Password Generator | Length, character sets, PIN and hex modes |
 

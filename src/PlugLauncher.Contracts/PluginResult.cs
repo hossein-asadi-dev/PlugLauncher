@@ -54,6 +54,9 @@ public sealed class PluginResult
 
     private Action? _syncAction;
 
+    /// <summary>اجرای اختیاری با دسترسی مدیر برای Ctrl+Enter. بدون آن همان کار عادی انجام می‌شود.</summary>
+    public Action? AdminAction { get; init; }
+
     /// <summary>
     /// اگر مقدار داشته باشد، این ردیف کاری انجام نمی‌دهد؛ فقط متن باکس جستجو با این مقدار جایگزین
     /// می‌شود و پنجره باز می‌ماند. برای ردیف‌های راهنما/نمونه است تا کاربر بتواند یک گزینه را

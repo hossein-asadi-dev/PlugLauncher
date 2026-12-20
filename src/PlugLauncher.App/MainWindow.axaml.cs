@@ -553,7 +553,7 @@ public partial class MainWindow : Window
 
             case Key.Enter:
                 e.Handled = true;
-                await ActivateSelectedAsync();
+                await ActivateSelectedAsync(runAsAdmin: e.KeyModifiers == KeyModifiers.Control);
                 break;
         }
     }
@@ -570,7 +570,7 @@ public partial class MainWindow : Window
         ResultsList.SelectedIndex = next;
     }
 
-    private async Task ActivateSelectedAsync()
+    private async Task ActivateSelectedAsync(bool runAsAdmin = false)
     {
         if (ResultsList.SelectedItem is not LauncherRow row) return;
 
@@ -598,7 +598,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var shouldHide = await _engine.ExecuteAsync(row.Item);
+        var shouldHide = await _engine.ExecuteAsync(row.Item, runAsAdmin: runAsAdmin);
         if (shouldHide) HideLauncher();
     }
 

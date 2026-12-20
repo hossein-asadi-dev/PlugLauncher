@@ -304,7 +304,8 @@ public sealed class PluginEngine
     }
 
     /// <summary>اجرای ردیف انتخاب‌شده؛ خروجی مشخص می‌کند پنجره بسته شود یا نه.</summary>
-    public async Task<bool> ExecuteAsync(SearchItem item, CancellationToken cancellationToken = default)
+    public async Task<bool> ExecuteAsync(SearchItem item, CancellationToken cancellationToken = default,
+        bool runAsAdmin = false)
     {
         Usage.Record(item.UsageKey);
         Usage.Record(item.Plugin.Id);
@@ -312,6 +313,12 @@ public sealed class PluginEngine
 
         try
         {
+            if (runAsAdmin && item.Result.AdminAction is { } elevate)
+            {
+                elevate();
+                return true;
+            }
+
             return await item.Result.InvokeAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)

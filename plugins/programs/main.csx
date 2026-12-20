@@ -279,6 +279,23 @@ int ScoreEntry(ProgramEntry entry, string term)
         : score;
 }
 
+void Launch(string path, bool runAsAdmin)
+{
+    if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+    {
+        Process.Start("explorer.exe", path);
+        return;
+    }
+
+    Process.Start(new ProcessStartInfo(path)
+    {
+        UseShellExecute = true,
+        Verb = runAsAdmin ? "runas" : "",
+        WorkingDirectory = path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(path) ?? "" : ""
+    });
+}
+
 return Plugin.Create(async (query, cancellationToken) =>
 {
     var term = query.Search.Trim();
@@ -304,19 +321,8 @@ return Plugin.Create(async (query, cancellationToken) =>
             Subtitle = result.Entry.Path,
             IconPath = result.Entry.Path,
             Score = result.Score,
-            Action = () =>
-            {
-                var path = result.Entry.Path;
-                if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
-                    Process.Start("explorer.exe", path);
-                else
-                    Process.Start(new ProcessStartInfo(path)
-                    {
-                        UseShellExecute = true,
-                        WorkingDirectory = path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                            ? Path.GetDirectoryName(path) ?? "" : ""
-                    });
-            }
+            Action = () => Launch(result.Entry.Path, false),
+            AdminAction = () => Launch(result.Entry.Path, true)
         })
         .ToList();
 }, (pluginContext, cancellationToken) =>
