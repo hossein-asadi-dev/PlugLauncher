@@ -3,6 +3,21 @@
 The release workflow reads the section matching the tag out of this file and uses it as the
 release notes, so every version needs a `## <version>` heading here before it can be tagged.
 
+## 1.8.0 — 2026-12-30
+
+**Find and launch more Windows programs**
+
+The Programs plugin now finds more installed and portable apps. Hold Ctrl on a supported
+result to see the administrator shortcut, then press Ctrl+Enter to request elevation.
+An older installed copy of Programs no longer hides a newer bundled version.
+
+**New home for plugins and updates**
+
+PlugLauncher now checks for updates on [GitHub](https://github.com/hossein-asadi-dev/PlugLauncher/releases)
+and loads plugins from the new store. On first launch, it updates saved default store addresses
+and keeps custom addresses intact. If you use an older build, install this release manually
+to switch to the new update channel.
+
 ## 1.7.0 — 2026-09-20
 
 **Settings are organized, and the launcher can move and scale**
