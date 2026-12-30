@@ -5,8 +5,8 @@ it. No server, no database, no publishing key. The client makes exactly two HTTP
 
 | What | Value |
 |---|---|
-| Store URL | `https://mul83rry.github.io/PlugLauncher/` |
-| Index | `https://mul83rry.github.io/PlugLauncher/index.json` |
+| Store URL | `https://hossein-asadi-dev.github.io/PlugLauncher/` |
+| Index | `https://hossein-asadi-dev.github.io/PlugLauncher/index.json` |
 | Source | the `gh-pages` branch (root) of this repository |
 | Local worktree | `../PlugLauncher-pages` |
 
@@ -111,9 +111,8 @@ The store URL is not editable in the UI: the default is hardcoded in `AppSetting
 and changing it takes a manual edit of `%APPDATA%\PlugLauncher\settings.json`. When package code
 runs without a sandbox, swapping the source of packages should not be one textbox away.
 
-Old installs that had the previous store URL saved in `settings.json` are moved to the Pages URL
-by a one-shot migration in `SettingsStore.Load` (only when the value is **exactly**
-`AppSettings.LegacyStoreUrl`; any other value is left alone).
+On first load, `SettingsStore.Load` replaces either former default (the VPS or the previous
+GitHub Pages site) in `settings.json` with the current store URL. Custom URLs are preserved.
 
 **The remaining security note**: plugin code runs with the user's full access (no sandbox).
 `sha256` only guarantees the file is what the store has; it does not guarantee its content is

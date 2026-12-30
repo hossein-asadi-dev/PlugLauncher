@@ -19,7 +19,7 @@
 
 #define AppName "PlugLauncher"
 #define AppExe "PlugLauncher.exe"
-#define AppUrl "https://github.com/mul83rry/PlugLauncher"
+#define AppUrl "https://github.com/hossein-asadi-dev/PlugLauncher"
 #define RuntimeUrl "https://dotnet.microsoft.com/download/dotnet/10.0"
 
 [Setup]

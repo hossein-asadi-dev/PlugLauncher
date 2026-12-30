@@ -75,4 +75,4 @@ if ($NoPush) {
 
 & git -C $pages push origin gh-pages
 if ($LASTEXITCODE -ne 0) { throw "پوش gh-pages شکست خورد (اعتبارنامه‌ی گیت را چک کن)." }
-Write-Host "منتشر شد: https://mul83rry.github.io/PlugLauncher/"
+Write-Host "منتشر شد: https://hossein-asadi-dev.github.io/PlugLauncher/"

@@ -26,7 +26,7 @@ public sealed record UpdateCheckResult(bool Succeeded, UpdateInfo? Update, strin
 public sealed class UpdateChecker : IDisposable
 {
     /// <summary>مخزنی که ریلیزها از آن خوانده می‌شوند. مثل آدرس فروشگاه، در UI قابل ویرایش نیست.</summary>
-    public const string DefaultRepository = "mul83rry/PlugLauncher";
+    public const string DefaultRepository = "hossein-asadi-dev/PlugLauncher";
 
     /// <summary>فاصله‌ی بررسی خودکار. روزی یک‌بار؛ ریلیز روزی چند بار نمی‌آید.</summary>
     public static readonly TimeSpan AutomaticInterval = TimeSpan.FromHours(24);

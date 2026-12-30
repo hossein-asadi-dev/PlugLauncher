@@ -48,7 +48,7 @@ mixed Persian and English in one line works too.
 
 ## Download
 
-The [Releases page](https://github.com/mul83rry/PlugLauncher/releases) has two downloads of the
+The [Releases page](https://github.com/hossein-asadi-dev/PlugLauncher/releases) has two downloads of the
 same build — take either:
 
 | | |
@@ -172,7 +172,7 @@ We would love to have you. Bug reports, plugin ideas, translations of the README
 language, a plugin you wrote that others could use — all of it counts, and all of it is
 welcome:
 
-- Something broke or behaves strangely? [Open an issue](https://github.com/mul83rry/PlugLauncher/issues) —
+- Something broke or behaves strangely? [Open an issue](https://github.com/hossein-asadi-dev/PlugLauncher/issues) —
   the log at `%APPDATA%\PlugLauncher\logs\` usually tells the story, and attaching it helps.
 - Want to change the app itself? [docs/DEVELOPING.md](docs/DEVELOPING.md) gets you building in
   two commands. Pull requests are read quickly and merged happily.

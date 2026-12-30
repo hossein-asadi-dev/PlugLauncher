@@ -100,7 +100,7 @@ public sealed class AppSettings
     public DateTime? LastUpdateCheckUtc { get; set; }
 
     /// <summary>آدرس پیش‌فرض فروشگاه (بدون اسلش پایانی؛ <c>StoreClient</c> خودش اضافه می‌کند).</summary>
-    public const string DefaultStoreUrl = "https://mul83rry.github.io/PlugLauncher";
+    public const string DefaultStoreUrl = "https://hossein-asadi-dev.github.io/PlugLauncher";
 
     /// <summary>آدرس فروشگاه قدیمی (VPS)؛ فقط برای ارتقای یک‌بارِ تنظیمات ذخیره‌شده نگه داشته شده است.</summary>
     public const string LegacyStoreUrl = "https://thehokm.cloud/pluglauncher";
@@ -165,10 +165,12 @@ public sealed class SettingsStore(FileLogger? logger = null)
     private bool MigrateStoreUrl(AppSettings settings)
     {
         var current = settings.StoreUrl?.TrimEnd('/');
-        if (!string.Equals(current, AppSettings.LegacyStoreUrl, StringComparison.OrdinalIgnoreCase)) return false;
+        const string previousPagesUrl = "https://mul83rry.github.io/PlugLauncher";
+        if (!string.Equals(current, AppSettings.LegacyStoreUrl, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(current, previousPagesUrl, StringComparison.OrdinalIgnoreCase)) return false;
 
         settings.StoreUrl = AppSettings.DefaultStoreUrl;
-        _log.Info($"store url migrated from {AppSettings.LegacyStoreUrl} to {AppSettings.DefaultStoreUrl}");
+        _log.Info($"store url migrated from {current} to {AppSettings.DefaultStoreUrl}");
         return true;
     }
 
